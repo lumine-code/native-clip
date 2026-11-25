@@ -64,9 +64,6 @@ jobs:
       XDG_CONFIG_HOME: ${{ github.workspace }}/native-clip-spec-home
       HOME: ${{ github.workspace }}/native-clip-spec-home
       USERPROFILE: ${{ github.workspace }}/native-clip-spec-home
-      TEMP: ${{ github.workspace }}/native-clip-spec-tmp
-      TMP: ${{ github.workspace }}/native-clip-spec-tmp
-      TMPDIR: ${{ github.workspace }}/native-clip-spec-tmp
     steps:
       - uses: actions/checkout@v7
         with:
@@ -75,13 +72,26 @@ jobs:
         with:
           repository: lumine-code/lumine
           path: lumine
-      - name: Create the private home and temporary directory
-        run: mkdir -p "$TEMP" "$LUMINE_HOME/electronUserData"
+      - name: Create the private home
+        run: mkdir -p "$LUMINE_HOME/electronUserData"
       - uses: actions/setup-node@v7
         with:
           node-version-file: lumine/.nvmrc
           cache: npm
           cache-dependency-path: lumine/package-lock.json
+      - name: Create the private temporary directory
+        # Native Windows tools need a temporary path with native separators.
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const directory = path.resolve(process.env.GITHUB_WORKSPACE, "native-clip-spec-tmp");
+          fs.mkdirSync(directory, { recursive: true });
+          const environment = ["TEMP", "TMP", "TMPDIR"]
+            .map((name) => `${name}=${directory}\n`)
+            .join("");
+          fs.appendFileSync(process.env.GITHUB_ENV, environment);
+          NODE
       - name: Install Linux build and headless-display dependencies
         if: runner.os == 'Linux'
         run: |
