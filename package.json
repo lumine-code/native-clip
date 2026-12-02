@@ -71,13 +71,5 @@
   },
   "allowScripts": {
     "github:lumine-code/clipboard-files#fde115860254d08decbd0c5bd2ee0d8193e13c76": true
-  },
-  "overrides": {
-    "eslint@^10.16.0": {
-      "minimatch": "11.0.10"
-    },
-    "@eslint/config-array@0.23.5": {
-      "minimatch": "11.0.10"
-    }
   }
 }
