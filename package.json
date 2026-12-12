@@ -59,7 +59,7 @@
     }
   },
   "dependencies": {
-    "@lumine-code/clipboard-files": "github:lumine-code/clipboard-files#06695770d76043c0c5fa8a568e039c354ff53e7b"
+    "@lumine-code/clipboard-files": "github:lumine-code/clipboard-files#e9c08866902a1f3d1b7c2030050c7f6302487e9d"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -70,6 +70,6 @@
     "prettier": "^3.10.1"
   },
   "allowScripts": {
-    "github:lumine-code/clipboard-files#06695770d76043c0c5fa8a568e039c354ff53e7b": true
+    "github:lumine-code/clipboard-files#e9c08866902a1f3d1b7c2030050c7f6302487e9d": true
   }
 }
