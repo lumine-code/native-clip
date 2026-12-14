@@ -1,9 +1,16 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const mainModule = require("../lib/main");
 
 describe("native-clip", () => {
+  let mainModule;
+
+  beforeEach(async () => {
+    mainModule = (await lumine.packages.activatePackage("native-clip")).mainModule;
+  });
+
+  afterEach(() => lumine.packages.deactivatePackage("native-clip"));
+
   describe("getCopyName", () => {
     it("returns the original path for index 0", () => {
       const dst = path.join("C:", "tmp", "file.txt");
