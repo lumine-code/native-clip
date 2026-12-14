@@ -63,11 +63,11 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-n": "^18.6.0",
     "globals": "^17.15.0",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.2"
   },
   "allowScripts": {
     "github:lumine-code/clipboard-files#e9c08866902a1f3d1b7c2030050c7f6302487e9d": true
