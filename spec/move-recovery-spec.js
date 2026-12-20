@@ -3,7 +3,7 @@ const fs = require("node:fs/promises"),
   os = require("node:os"),
   path = require("node:path");
 
-function reportMoveFailure(directory, error) {
+function reportMoveFailure(directory, fileName, error) {
   const emit = (label, value) => {
     try {
       console.error(`${label} ${JSON.stringify(value)}`);
@@ -22,9 +22,9 @@ function reportMoveFailure(directory, error) {
     const recovery = syncFs
       .readdirSync(directory)
       .filter((name) => name.startsWith(".native-clip-recovery-"));
-    const entries = [".", "source", "source/owned.txt", "destination", "destination/owned.txt"];
+    const entries = [".", "source", `source/${fileName}`, "destination", `destination/${fileName}`];
     for (const name of recovery)
-      entries.push(name, `${name}/destination`, `${name}/destination/owned.txt`);
+      entries.push(name, `${name}/destination`, `${name}/destination/${fileName}`);
     emit("NATIVE_CLIP_MOVE_FAILURE", {
       phase: "immediately-after-move-rejection",
       error: {
@@ -167,35 +167,39 @@ describe("Native Clip overwrite failure recovery", () => {
     expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
   });
 
-  it("replaces a nonempty directory without moving its destination buffer into recovery storage", async () => {
-    const source = path.join(directory, "source"),
-      destination = path.join(directory, "destination");
-    await fs.mkdir(source);
-    await fs.mkdir(destination);
-    await fs.writeFile(path.join(source, "owned.txt"), "Source bytes");
-    const file = path.join(destination, "owned.txt");
-    await fs.writeFile(file, "Old bytes");
-    editor = await lumine.workspace.open(file);
-    editor.insertText("Unsaved ");
-    const text = editor.getText();
-    const changes = [];
-    const lease = editor.onDidChangePath((value) => changes.push(value));
-    try {
+  for (const fileName of ["owned.txt", "nested/owned.txt"]) {
+    it(`replaces a nonempty directory and keeps the open destination ${fileName}`, async () => {
+      const source = path.join(directory, "source"),
+        destination = path.join(directory, "destination");
+      const sourceFile = path.join(source, fileName);
+      const file = path.join(destination, fileName);
+      await fs.mkdir(path.dirname(sourceFile), { recursive: true });
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(sourceFile, "Source bytes");
+      await fs.writeFile(file, "Old bytes");
+      editor = await lumine.workspace.open(file);
+      await editor.getBuffer().getFileWatchStartPromise();
+      editor.insertText("Unsaved ");
+      const text = editor.getText();
+      const changes = [];
+      const lease = editor.onDidChangePath((value) => changes.push(value));
       try {
-        await main.moveEntry(source, destination, true);
-      } catch (error) {
-        reportMoveFailure(directory, error);
-        throw error;
+        try {
+          await main.moveEntry(source, destination, true);
+        } catch (error) {
+          reportMoveFailure(directory, fileName, error);
+          throw error;
+        }
+        expect(await fs.readFile(file, "utf8")).toBe("Source bytes");
+        expect(editor.getPath()).toBe(file);
+        expect(editor.getText()).toBe(text);
+        expect(changes).toEqual([]);
+        expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
+      } finally {
+        lease.dispose();
       }
-      expect(await fs.readFile(file, "utf8")).toBe("Source bytes");
-      expect(editor.getPath()).toBe(file);
-      expect(editor.getText()).toBe(text);
-      expect(changes).toEqual([]);
-      expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
-    } finally {
-      lease.dispose();
-    }
-  });
+    });
+  }
 
   it("does not overwrite destination bytes when a staged cross-device copy fails", async () => {
     const source = path.join(directory, "source"),
