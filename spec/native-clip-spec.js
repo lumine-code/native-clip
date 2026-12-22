@@ -113,6 +113,31 @@ describe("native-clip", () => {
       expect(fs.existsSync(path.join(dstDir, "file - Copy.txt"))).toBe(false);
     });
 
+    for (const identities of [
+      [9570149209407355n, 9570149209407357n],
+      [0n, 0n],
+    ]) {
+      it(`asks about distinct files when ${identities[0] === 0n ? "file IDs are unavailable" : "file IDs round to the same number"}`, async () => {
+        const source = path.join(srcDir, "file.txt");
+        const destination = path.join(dstDir, "file.txt");
+        fs.writeFileSync(destination, "old");
+        const lstat = fs.promises.lstat.bind(fs.promises);
+        spyOn(fs.promises, "lstat").and.callFake(async (filePath, options) => {
+          const stat = await lstat(filePath, options);
+          if (filePath === source || filePath === destination) {
+            const identity = identities[filePath === source ? 0 : 1];
+            stat.ino = options?.bigint ? identity : Number(identity);
+          }
+          return stat;
+        });
+
+        await mainModule.treePaste();
+        expect(mainModule.promptConflict).toHaveBeenCalledOnceWith(destination, false);
+        expect(fs.readFileSync(destination, "utf8")).toBe("old");
+        expect(fs.readdirSync(dstDir)).toEqual(["file.txt"]);
+      });
+    }
+
     it("applies a sticky answer to every remaining conflict", async () => {
       fs.writeFileSync(path.join(srcDir, "other.txt"), "content2");
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");

@@ -3,7 +3,7 @@ const fs = require("node:fs/promises"),
   os = require("node:os"),
   path = require("node:path");
 
-function reportMoveFailure(directory, fileName, error) {
+async function reportMoveFailure(directory, fileName, error, beforeRename) {
   const emit = (label, value) => {
     try {
       console.error(`${label} ${JSON.stringify(value)}`);
@@ -26,7 +26,8 @@ function reportMoveFailure(directory, fileName, error) {
     for (const name of recovery)
       entries.push(name, `${name}/destination`, `${name}/destination/${fileName}`);
     emit("NATIVE_CLIP_MOVE_FAILURE", {
-      phase: "immediately-after-move-rejection",
+      phase: "recovery-rename-rejected-before-release",
+      beforeRename,
       error: {
         code: error.code,
         syscall: error.syscall,
@@ -55,38 +56,25 @@ function reportMoveFailure(directory, fileName, error) {
     });
   } catch {
     emit("NATIVE_CLIP_MOVE_FAILURE", {
-      phase: "immediately-after-move-rejection",
+      phase: "recovery-rename-rejected-before-release",
       fixtureUnavailable: true,
     });
   }
-  // IPC is best effort and never delays rethrowing the original error. This
-  // later logical-subscription sample may arrive after fixture teardown.
+  // Sample before returning the rejection to moveEntry, which releases the
+  // transaction and re-arms the editor's watch when it handles the error.
   try {
-    void Promise.resolve(lumine.fileWatchClient.diagnostics())
-      .then(
-        (watch) =>
-          emit("NATIVE_CLIP_MOVE_FAILURE_WATCH", {
-            phase: "asynchronous-logical-subscription-supplement",
-            workerRunning: watch.workerRunning,
-            pendingRequests: watch.pendingRequests,
-            subscriptions: watch.subscriptions.flatMap((entry) => {
-              const name = relative(entry.path);
-              return name === null
-                ? []
-                : [
-                    {
-                      path: name,
-                      kind: entry.kind,
-                      recursive: entry.recursive,
-                      active: entry.active,
-                      closing: entry.closing,
-                    },
-                  ];
-            }),
-          }),
-        () => emit("NATIVE_CLIP_MOVE_FAILURE_WATCH", { unavailable: true }),
-      )
-      .catch(() => {});
+    const watch = await lumine.fileWatchClient.diagnostics();
+    emit("NATIVE_CLIP_MOVE_FAILURE_WATCH", {
+      phase: "recovery-rename-rejected-before-release",
+      workerRunning: watch.workerRunning,
+      pendingRequests: watch.pendingRequests,
+      subscriptions: watch.subscriptions.flatMap(
+        ({ path: target, kind, recursive, active, closing }) => {
+          const name = relative(target);
+          return name === null ? [] : [{ path: name, kind, recursive, active, closing }];
+        },
+      ),
+    });
   } catch {
     emit("NATIVE_CLIP_MOVE_FAILURE_WATCH", { unavailable: true });
   }
@@ -178,18 +166,54 @@ describe("Native Clip overwrite failure recovery", () => {
       await fs.writeFile(sourceFile, "Source bytes");
       await fs.writeFile(file, "Old bytes");
       editor = await lumine.workspace.open(file);
-      await editor.getBuffer().getFileWatchStartPromise();
+      const buffer = editor.getBuffer();
+      await buffer.getFileWatchStartPromise();
       editor.insertText("Unsaved ");
       const text = editor.getText();
       const changes = [];
       const lease = editor.onDidChangePath((value) => changes.push(value));
-      try {
+      const watch = buffer.nativeFileWatcher;
+      let watchClosed = false;
+      if (process.platform === "win32") {
+        void watch.closed.then(
+          () => {
+            watchClosed = true;
+          },
+          () => {},
+        );
+      }
+      const rename = fs.rename.bind(fs);
+      const retain = jasmine.createSpy("retain destination");
+      spyOn(fs, "rename").and.callFake(async (from, to) => {
+        if (
+          from !== destination ||
+          !path.basename(path.dirname(to)).startsWith(".native-clip-recovery-")
+        )
+          return rename(from, to);
+        const beforeRename = {
+          watchClosed,
+          watchUnchanged: buffer.nativeFileWatcher === watch,
+          operationDepth: buffer.fileWatchOperationDepth,
+          pendingFileLoads: buffer.pendingFileLoads,
+          repositoryDiscoveryPending:
+            lumine.project.repositoryRegistry.bufferOwners.get(buffer)?.resolvingGeneration != null,
+          activeResources: process.getActiveResourcesInfo?.(),
+        };
+        retain();
+        if (process.platform === "win32") {
+          expect(watchClosed).toBeTrue();
+          expect(beforeRename.operationDepth).toBeGreaterThan(0);
+        }
         try {
-          await main.moveEntry(source, destination, true);
+          await rename(from, to);
         } catch (error) {
-          reportMoveFailure(directory, fileName, error);
+          await reportMoveFailure(directory, fileName, error, beforeRename);
           throw error;
         }
+      });
+      try {
+        await main.moveEntry(source, destination, true);
+        expect(retain).toHaveBeenCalled();
         expect(await fs.readFile(file, "utf8")).toBe("Source bytes");
         expect(editor.getPath()).toBe(file);
         expect(editor.getText()).toBe(text);
@@ -199,6 +223,122 @@ describe("Native Clip overwrite failure recovery", () => {
         lease.dispose();
       }
     });
+  }
+
+  if (process.platform === "win32") {
+    for (const lockPersists of [false, true]) {
+      it(`preserves recovery when an external directory lock ${lockPersists ? "persists" : "clears"}`, async () => {
+        const source = path.join(directory, "source"),
+          destination = path.join(directory, "destination");
+        const file = path.join(destination, "nested", "owned.txt");
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.mkdir(source);
+        await fs.writeFile(file, "Old bytes");
+        await fs.writeFile(path.join(source, "incoming.txt"), "Source bytes");
+        const handle = await fs.open(file, "r");
+        const rename = fs.rename.bind(fs);
+        const failures = [];
+        let lockReleased = false;
+        spyOn(fs, "rename").and.callFake(async (from, to) => {
+          try {
+            await rename(from, to);
+          } catch (error) {
+            if (from === destination) {
+              failures.push(error);
+              if (!lockPersists && !lockReleased) {
+                await handle.close();
+                lockReleased = true;
+              }
+            }
+            throw error;
+          }
+        });
+        try {
+          const error = await main.moveEntry(source, destination, true).then(
+            () => null,
+            (error) => error,
+          );
+          expect(failures.length).toBeGreaterThan(0);
+          expect(failures.every(({ code }) => code === "EPERM")).toBeTrue();
+          if (lockPersists) {
+            expect(failures.length).toBe(4);
+            expect(error).toBe(failures.at(-1));
+            expect(await fs.readFile(file, "utf8")).toBe("Old bytes");
+            expect(await fs.readFile(path.join(source, "incoming.txt"), "utf8")).toBe(
+              "Source bytes",
+            );
+            expect((await fs.readdir(directory)).sort()).toEqual(["destination", "source"]);
+          } else {
+            expect(error).toBeNull();
+            expect(await fs.readFile(path.join(destination, "incoming.txt"), "utf8")).toBe(
+              "Source bytes",
+            );
+            expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
+          }
+        } finally {
+          if (!lockReleased) await handle.close();
+        }
+      });
+    }
+
+    for (const changed of ["source", "destination", "recovery slot"]) {
+      it(`stops backup retries when the ${changed} changes`, async () => {
+        const source = path.join(directory, "source"),
+          destination = path.join(directory, "destination"),
+          previous = path.join(directory, "previous");
+        await fs.mkdir(source);
+        await fs.mkdir(destination);
+        await fs.writeFile(path.join(source, "incoming.txt"), "Source bytes");
+        await fs.writeFile(path.join(destination, "retained.txt"), "Old bytes");
+        const rename = fs.rename.bind(fs);
+        const denied = Object.assign(new Error("External directory lock"), {
+          code: "EPERM",
+          syscall: "rename",
+        });
+        const retain = jasmine.createSpy("retain destination");
+        let recoveryPath;
+        spyOn(fs, "rename").and.callFake(async (from, to) => {
+          if (from !== destination) return rename(from, to);
+          retain();
+          if (changed === "recovery slot") {
+            recoveryPath = to;
+            await fs.writeFile(to, "Independent recovery data");
+          } else {
+            const changedPath = changed === "source" ? source : destination;
+            await rename(changedPath, previous);
+            await fs.mkdir(changedPath);
+            await fs.writeFile(path.join(changedPath, "new.txt"), "Different entry");
+          }
+          throw denied;
+        });
+
+        const error = await main.moveEntry(source, destination, true).then(
+          () => null,
+          (error) => error,
+        );
+        expect(retain).toHaveBeenCalledTimes(1);
+        if (changed === "recovery slot") {
+          expect(error?.cause).toBe(denied);
+          expect(await fs.readFile(recoveryPath, "utf8")).toBe("Independent recovery data");
+          expect(await fs.readFile(path.join(destination, "retained.txt"), "utf8")).toBe(
+            "Old bytes",
+          );
+        } else {
+          expect(error).toBe(denied);
+          expect(
+            await fs.readFile(
+              path.join(changed === "source" ? source : destination, "new.txt"),
+              "utf8",
+            ),
+          ).toBe("Different entry");
+          expect((await fs.readdir(directory)).sort()).toEqual([
+            "destination",
+            "previous",
+            "source",
+          ]);
+        }
+      });
+    }
   }
 
   it("does not overwrite destination bytes when a staged cross-device copy fails", async () => {
