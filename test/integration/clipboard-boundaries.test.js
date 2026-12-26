@@ -112,7 +112,7 @@ describe("Native Clip clipboard and provider boundaries", () => {
       await act();
       const method = contract === "tree-view.selection" ? "selectedPaths" : "create";
       assert.equal(newer.api[method].mock.callCount(), 1);
-      assert.ok(!(older.api[method].mock.callCount() > 0));
+      assert.equal(older.api[method].mock.callCount(), 0);
     });
   }
 });
