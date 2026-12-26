@@ -47,7 +47,6 @@ jobs:
       run:
         shell: bash
     env:
-      LUMINE_JASMINE_REPORTER: list
       LUMINE_TEST_SYSTEM_CLIPBOARD: "true"
       LUMINE_DISABLE_SHELLING_OUT_FOR_ENVIRONMENT: "true"
       LUMINE_HOME: ${{ github.workspace }}/native-clip-spec-home
@@ -106,12 +105,12 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: lumine
         run: node ./node_modules/node-gyp/bin/node-gyp.js rebuild --directory ../native-clip/node_modules/@lumine-code/clipboard-files
-      - name: Run the Jasmine spec suite
+      - name: Run the editor integration tests
         working-directory: lumine
         timeout-minutes: 20
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run --auto-servernum npm start -- --test ../native-clip/spec
+            xvfb-run --auto-servernum node script/test-renderer.js ../native-clip/test/integration
           else
-            npm start -- --test ../native-clip/spec
+            node script/test-renderer.js ../native-clip/test/integration
           fi

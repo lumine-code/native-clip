@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("native-clip initialization cleanup", () => {
   let pack;
 
@@ -6,7 +8,7 @@ describe("native-clip initialization cleanup", () => {
       await lumine.packages.unloadPackage("native-clip", { serialize: false });
     pack = lumine.packages.loadPackage("native-clip");
     pack.initializeForExternalUse("initialization cleanup spec");
-    expect(pack.mainActivationStarted).toBe(false);
+    assert.equal(pack.mainActivationStarted, false);
   });
 
   afterEach(async () => {
@@ -16,19 +18,17 @@ describe("native-clip initialization cleanup", () => {
 
   it("deactivates before activation and can activate afterwards", async () => {
     const scope = pack.lifecycleContext.subscriptions;
-    await expectAsync(pack.deactivate()).toBeResolved();
-    expect(scope.disposed).toBe(true);
+    await assert.doesNotReject(pack.deactivate());
+    assert.equal(scope.disposed, true);
     const active = await lumine.packages.activatePackage("native-clip");
-    expect(active.mainActivated).toBe(true);
-    expect(active.lifecycleContext.subscriptions.disposed).toBe(false);
+    assert.equal(active.mainActivated, true);
+    assert.equal(active.lifecycleContext.subscriptions.disposed, false);
   });
 
   it("unloads an initialized main before activation", async () => {
     const scope = pack.lifecycleContext.subscriptions;
-    await expectAsync(
-      lumine.packages.unloadPackage("native-clip", { serialize: false }),
-    ).toBeResolved();
-    expect(scope.disposed).toBe(true);
-    expect(lumine.packages.getLoadedPackage("native-clip")).toBeUndefined();
+    await assert.doesNotReject(lumine.packages.unloadPackage("native-clip", { serialize: false }));
+    assert.equal(scope.disposed, true);
+    assert.equal(lumine.packages.getLoadedPackage("native-clip"), undefined);
   });
 });

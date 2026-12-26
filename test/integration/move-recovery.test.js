@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs/promises"),
   syncFs = require("node:fs"),
   os = require("node:os"),
@@ -82,18 +84,17 @@ async function reportMoveFailure(directory, fileName, error, beforeRename) {
 
 describe("Native Clip overwrite failure recovery", () => {
   let main, directory, editor;
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openPath", "openExternal", "openApplication", "showItemInFolder"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
     // The dependency resolves its backend only on use. Stub every exported
     // system-clipboard primitive before package activation, including clear.
     const clipboard = require("@lumine-code/clipboard-files");
-    spyOn(clipboard, "readFilePaths").and.resolveTo([]);
-    spyOn(clipboard, "readDropEffect").and.resolveTo(0);
-    spyOn(clipboard, "writeFilePaths").and.resolveTo();
-    spyOn(clipboard, "clear").and.resolveTo();
+    t.mock.method(clipboard, "readFilePaths", async () => []);
+    t.mock.method(clipboard, "readDropEffect", async () => 0);
+    t.mock.method(clipboard, "writeFilePaths", async () => {});
+    t.mock.method(clipboard, "clear", async () => {});
     main = (await lumine.packages.activatePackage("native-clip")).mainModule;
     directory = await fs.mkdtemp(path.join(os.tmpdir(), "native-clip-owned-recovery-"));
   });
@@ -110,7 +111,7 @@ describe("Native Clip overwrite failure recovery", () => {
     await fs.rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   for (const kind of ["file", "directory"]) {
-    it(`preserves the existing ${kind} and live source editor when native rename fails`, async () => {
+    it(`preserves the existing ${kind} and live source editor when native rename fails`, async (t) => {
       const source = path.join(directory, "source"),
         destination = path.join(directory, "destination");
       if (kind === "directory") {
@@ -127,16 +128,18 @@ describe("Native Clip overwrite failure recovery", () => {
       const text = editor.getText();
       const rename = fs.rename.bind(fs);
       const failure = Object.assign(new Error("Owned source rename denied"), { code: "EACCES" });
-      spyOn(fs, "rename").and.callFake((from, to) =>
+      t.mock.method(fs, "rename", (from, to) =>
         from === source ? Promise.reject(failure) : rename(from, to),
       );
-      await expectAsync(main.moveEntry(source, destination, true)).toBeRejectedWith(failure);
+      await assert.rejects(main.moveEntry(source, destination, true), (error) =>
+        require("node:util").isDeepStrictEqual(error, failure),
+      );
       const retained = await fs.readFile(destinationFile, "utf8").catch((error) => error.code);
-      expect(retained).toBe("Retained destination bytes");
-      expect(await fs.readFile(sourceFile, "utf8")).toBe("Source bytes");
-      expect(editor.getPath()).toBe(sourceFile);
-      expect(editor.getText()).toBe(text);
-      expect((await fs.readdir(directory)).sort()).toEqual(["destination", "source"]);
+      assert.equal(retained, "Retained destination bytes");
+      assert.equal(await fs.readFile(sourceFile, "utf8"), "Source bytes");
+      assert.equal(editor.getPath(), sourceFile);
+      assert.equal(editor.getText(), text);
+      assert.deepEqual((await fs.readdir(directory)).sort(), ["destination", "source"]);
     });
   }
 
@@ -149,14 +152,14 @@ describe("Native Clip overwrite failure recovery", () => {
     editor.insertText("Unsaved ");
     const text = editor.getText();
     await main.moveEntry(source, destination, true);
-    expect(await fs.readFile(destination, "utf8")).toBe("Source bytes");
-    expect(editor.getPath()).toBe(destination);
-    expect(editor.getText()).toBe(text);
-    expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
+    assert.equal(await fs.readFile(destination, "utf8"), "Source bytes");
+    assert.equal(editor.getPath(), destination);
+    assert.equal(editor.getText(), text);
+    assert.deepEqual((await fs.readdir(directory)).sort(), ["destination"]);
   });
 
   for (const fileName of ["owned.txt", "nested/owned.txt"]) {
-    it(`replaces a nonempty directory and keeps the open destination ${fileName}`, async () => {
+    it(`replaces a nonempty directory and keeps the open destination ${fileName}`, async (t) => {
       const source = path.join(directory, "source"),
         destination = path.join(directory, "destination");
       const sourceFile = path.join(source, fileName);
@@ -183,8 +186,8 @@ describe("Native Clip overwrite failure recovery", () => {
         );
       }
       const rename = fs.rename.bind(fs);
-      const retain = jasmine.createSpy("retain destination");
-      spyOn(fs, "rename").and.callFake(async (from, to) => {
+      const retain = t.mock.fn();
+      t.mock.method(fs, "rename", async (from, to) => {
         if (
           from !== destination ||
           !path.basename(path.dirname(to)).startsWith(".native-clip-recovery-")
@@ -201,8 +204,8 @@ describe("Native Clip overwrite failure recovery", () => {
         };
         retain();
         if (process.platform === "win32") {
-          expect(watchClosed).toBeTrue();
-          expect(beforeRename.operationDepth).toBeGreaterThan(0);
+          assert.equal(watchClosed, true);
+          assert.ok(beforeRename.operationDepth > 0);
         }
         try {
           await rename(from, to);
@@ -213,12 +216,12 @@ describe("Native Clip overwrite failure recovery", () => {
       });
       try {
         await main.moveEntry(source, destination, true);
-        expect(retain).toHaveBeenCalled();
-        expect(await fs.readFile(file, "utf8")).toBe("Source bytes");
-        expect(editor.getPath()).toBe(file);
-        expect(editor.getText()).toBe(text);
-        expect(changes).toEqual([]);
-        expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
+        assert.ok(retain.mock.callCount() > 0);
+        assert.equal(await fs.readFile(file, "utf8"), "Source bytes");
+        assert.equal(editor.getPath(), file);
+        assert.equal(editor.getText(), text);
+        assert.deepEqual(changes, []);
+        assert.deepEqual((await fs.readdir(directory)).sort(), ["destination"]);
       } finally {
         lease.dispose();
       }
@@ -227,7 +230,7 @@ describe("Native Clip overwrite failure recovery", () => {
 
   if (process.platform === "win32") {
     for (const lockPersists of [false, true]) {
-      it(`preserves recovery when an external directory lock ${lockPersists ? "persists" : "clears"}`, async () => {
+      it(`preserves recovery when an external directory lock ${lockPersists ? "persists" : "clears"}`, async (t) => {
         const source = path.join(directory, "source"),
           destination = path.join(directory, "destination");
         const file = path.join(destination, "nested", "owned.txt");
@@ -239,7 +242,7 @@ describe("Native Clip overwrite failure recovery", () => {
         const rename = fs.rename.bind(fs);
         const failures = [];
         let lockReleased = false;
-        spyOn(fs, "rename").and.callFake(async (from, to) => {
+        t.mock.method(fs, "rename", async (from, to) => {
           try {
             await rename(from, to);
           } catch (error) {
@@ -258,22 +261,27 @@ describe("Native Clip overwrite failure recovery", () => {
             () => null,
             (error) => error,
           );
-          expect(failures.length).toBeGreaterThan(0);
-          expect(failures.every(({ code }) => code === "EPERM")).toBeTrue();
+          assert.ok(failures.length > 0);
+          assert.equal(
+            failures.every(({ code }) => code === "EPERM"),
+            true,
+          );
           if (lockPersists) {
-            expect(failures.length).toBe(4);
-            expect(error).toBe(failures.at(-1));
-            expect(await fs.readFile(file, "utf8")).toBe("Old bytes");
-            expect(await fs.readFile(path.join(source, "incoming.txt"), "utf8")).toBe(
+            assert.equal(failures.length, 4);
+            assert.equal(error, failures.at(-1));
+            assert.equal(await fs.readFile(file, "utf8"), "Old bytes");
+            assert.equal(
+              await fs.readFile(path.join(source, "incoming.txt"), "utf8"),
               "Source bytes",
             );
-            expect((await fs.readdir(directory)).sort()).toEqual(["destination", "source"]);
+            assert.deepEqual((await fs.readdir(directory)).sort(), ["destination", "source"]);
           } else {
-            expect(error).toBeNull();
-            expect(await fs.readFile(path.join(destination, "incoming.txt"), "utf8")).toBe(
+            assert.equal(error, null);
+            assert.equal(
+              await fs.readFile(path.join(destination, "incoming.txt"), "utf8"),
               "Source bytes",
             );
-            expect((await fs.readdir(directory)).sort()).toEqual(["destination"]);
+            assert.deepEqual((await fs.readdir(directory)).sort(), ["destination"]);
           }
         } finally {
           if (!lockReleased) await handle.close();
@@ -282,7 +290,7 @@ describe("Native Clip overwrite failure recovery", () => {
     }
 
     for (const changed of ["source", "destination", "recovery slot"]) {
-      it(`stops backup retries when the ${changed} changes`, async () => {
+      it(`stops backup retries when the ${changed} changes`, async (t) => {
         const source = path.join(directory, "source"),
           destination = path.join(directory, "destination"),
           previous = path.join(directory, "previous");
@@ -295,9 +303,9 @@ describe("Native Clip overwrite failure recovery", () => {
           code: "EPERM",
           syscall: "rename",
         });
-        const retain = jasmine.createSpy("retain destination");
+        const retain = t.mock.fn();
         let recoveryPath;
-        spyOn(fs, "rename").and.callFake(async (from, to) => {
+        t.mock.method(fs, "rename", async (from, to) => {
           if (from !== destination) return rename(from, to);
           retain();
           if (changed === "recovery slot") {
@@ -316,22 +324,24 @@ describe("Native Clip overwrite failure recovery", () => {
           () => null,
           (error) => error,
         );
-        expect(retain).toHaveBeenCalledTimes(1);
+        assert.equal(retain.mock.callCount(), 1);
         if (changed === "recovery slot") {
-          expect(error?.cause).toBe(denied);
-          expect(await fs.readFile(recoveryPath, "utf8")).toBe("Independent recovery data");
-          expect(await fs.readFile(path.join(destination, "retained.txt"), "utf8")).toBe(
+          assert.equal(error?.cause, denied);
+          assert.equal(await fs.readFile(recoveryPath, "utf8"), "Independent recovery data");
+          assert.equal(
+            await fs.readFile(path.join(destination, "retained.txt"), "utf8"),
             "Old bytes",
           );
         } else {
-          expect(error).toBe(denied);
-          expect(
+          assert.equal(error, denied);
+          assert.equal(
             await fs.readFile(
               path.join(changed === "source" ? source : destination, "new.txt"),
               "utf8",
             ),
-          ).toBe("Different entry");
-          expect((await fs.readdir(directory)).sort()).toEqual([
+            "Different entry",
+          );
+          assert.deepEqual((await fs.readdir(directory)).sort(), [
             "destination",
             "previous",
             "source",
@@ -341,7 +351,7 @@ describe("Native Clip overwrite failure recovery", () => {
     }
   }
 
-  it("does not overwrite destination bytes when a staged cross-device copy fails", async () => {
+  it("does not overwrite destination bytes when a staged cross-device copy fails", async (t) => {
     const source = path.join(directory, "source"),
       destination = path.join(directory, "destination");
     await fs.writeFile(source, "Source bytes");
@@ -349,12 +359,12 @@ describe("Native Clip overwrite failure recovery", () => {
     const rename = fs.rename.bind(fs),
       copy = fs.cp.bind(fs);
     const failure = Object.assign(new Error("Owned staged copy failed"), { code: "EIO" });
-    spyOn(fs, "rename").and.callFake((from, to) =>
+    t.mock.method(fs, "rename", (from, to) =>
       from === source
         ? Promise.reject(Object.assign(new Error("Owned cross-device move"), { code: "EXDEV" }))
         : rename(from, to),
     );
-    spyOn(fs, "cp").and.callFake(async (from, to, options) => {
+    t.mock.method(fs, "cp", async (from, to, options) => {
       if (from !== source) return copy(from, to, options);
       const relative = path.relative(directory, to);
       if (!relative || relative.startsWith("..") || path.isAbsolute(relative))
@@ -362,13 +372,15 @@ describe("Native Clip overwrite failure recovery", () => {
       await fs.writeFile(to, "Partial copy");
       throw failure;
     });
-    await expectAsync(main.moveEntry(source, destination, true)).toBeRejectedWith(failure);
-    expect(await fs.readFile(destination, "utf8")).toBe("Retained bytes");
-    expect(await fs.readFile(source, "utf8")).toBe("Source bytes");
-    expect((await fs.readdir(directory)).sort()).toEqual(["destination", "source"]);
+    await assert.rejects(main.moveEntry(source, destination, true), (error) =>
+      require("node:util").isDeepStrictEqual(error, failure),
+    );
+    assert.equal(await fs.readFile(destination, "utf8"), "Retained bytes");
+    assert.equal(await fs.readFile(source, "utf8"), "Source bytes");
+    assert.deepEqual((await fs.readdir(directory)).sort(), ["destination", "source"]);
   });
 
-  it("preserves the complete published directory and partial Core receipt if source removal fails", async () => {
+  it("preserves the complete published directory and partial Core receipt if source removal fails", async (t) => {
     const source = path.join(directory, "source"),
       destination = path.join(directory, "destination");
     await fs.mkdir(source);
@@ -384,26 +396,28 @@ describe("Native Clip overwrite failure recovery", () => {
       failure = Object.assign(new Error("Owned partial source deletion denied"), {
         code: "EACCES",
       });
-    spyOn(fs, "rename").and.callFake((from, to) =>
+    t.mock.method(fs, "rename", (from, to) =>
       from === source
         ? Promise.reject(Object.assign(new Error("Owned cross-device move"), { code: "EXDEV" }))
         : rename(from, to),
     );
-    spyOn(fs, "rm").and.callFake(async (target, options) => {
+    t.mock.method(fs, "rm", async (target, options) => {
       if (target !== source) return remove(target, options);
       await remove(path.join(source, "first.txt"));
       throw failure;
     });
-    await expectAsync(main.moveEntry(source, destination, true)).toBeRejectedWith(failure);
-    expect(await fs.readFile(path.join(destination, "first.txt"), "utf8")).toBe("First bytes");
-    expect(await fs.readFile(path.join(destination, "second.txt"), "utf8")).toBe("Second bytes");
-    expect(await fs.readFile(path.join(source, "second.txt"), "utf8")).toBe("Second bytes");
-    expect(editor.getPath()).toBe(path.join(destination, "first.txt"));
-    expect(editor.getText()).toBe(text);
-    expect((await fs.readdir(directory)).sort()).toEqual(["destination", "source"]);
+    await assert.rejects(main.moveEntry(source, destination, true), (error) =>
+      require("node:util").isDeepStrictEqual(error, failure),
+    );
+    assert.equal(await fs.readFile(path.join(destination, "first.txt"), "utf8"), "First bytes");
+    assert.equal(await fs.readFile(path.join(destination, "second.txt"), "utf8"), "Second bytes");
+    assert.equal(await fs.readFile(path.join(source, "second.txt"), "utf8"), "Second bytes");
+    assert.equal(editor.getPath(), path.join(destination, "first.txt"));
+    assert.equal(editor.getText(), text);
+    assert.deepEqual((await fs.readdir(directory)).sort(), ["destination", "source"]);
   });
 
-  it("retains original recovery data and releases the Core transaction when restoration is denied", async () => {
+  it("retains original recovery data and releases the Core transaction when restoration is denied", async (t) => {
     const source = path.join(directory, "source"),
       destination = path.join(directory, "destination");
     await fs.mkdir(source);
@@ -414,7 +428,7 @@ describe("Native Clip overwrite failure recovery", () => {
     const rename = fs.rename.bind(fs),
       failure = Object.assign(new Error("Owned source rename denied"), { code: "EACCES" }),
       restore = Object.assign(new Error("Owned restore denied"), { code: "EPERM" });
-    spyOn(fs, "rename").and.callFake((from, to) => {
+    t.mock.method(fs, "rename", (from, to) => {
       if (from === source) return Promise.reject(failure);
       if (
         path.basename(from) === "destination" &&
@@ -429,20 +443,21 @@ describe("Native Clip overwrite failure recovery", () => {
     } catch (value) {
       error = value;
     }
-    expect(error instanceof AggregateError).toBe(true);
-    expect(error?.errors).toEqual([failure, restore]);
+    assert.equal(error instanceof AggregateError, true);
+    assert.deepEqual(error?.errors, [failure, restore]);
     const retained = (await fs.readdir(directory)).find((name) =>
       name.startsWith(".native-clip-recovery-"),
     );
-    expect(retained).toBeDefined();
+    assert.notEqual(retained, undefined);
     if (retained) {
-      expect(
+      assert.equal(
         await fs.readFile(path.join(directory, retained, "destination/retained.txt"), "utf8"),
-      ).toBe("Retained bytes");
-      expect(error.message).toContain(path.join(directory, retained, "destination"));
+        "Retained bytes",
+      );
+      assert.ok(error.message.includes(path.join(directory, retained, "destination")));
     }
-    expect(editor.getPath()).toBe(path.join(source, "owned.txt"));
+    assert.equal(editor.getPath(), path.join(source, "owned.txt"));
     editor.insertText("Still editable ");
-    expect(editor.getText()).toBe("Still editable Source bytes");
+    assert.equal(editor.getText(), "Still editable Source bytes");
   });
 });

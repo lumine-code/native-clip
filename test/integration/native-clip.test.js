@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -14,13 +16,13 @@ describe("native-clip", () => {
   describe("getCopyName", () => {
     it("returns the original path for index 0", () => {
       const dst = path.join("C:", "tmp", "file.txt");
-      expect(mainModule.getCopyName(dst, 0)).toBe(dst);
+      assert.equal(mainModule.getCopyName(dst, 0), dst);
     });
 
     it("appends the copy suffix for later indices", () => {
       const dst = path.join("C:", "tmp", "file.txt");
-      expect(mainModule.getCopyName(dst, 1)).toBe(path.join("C:", "tmp", "file - Copy.txt"));
-      expect(mainModule.getCopyName(dst, 3)).toBe(path.join("C:", "tmp", "file - Copy (3).txt"));
+      assert.equal(mainModule.getCopyName(dst, 1), path.join("C:", "tmp", "file - Copy.txt"));
+      assert.equal(mainModule.getCopyName(dst, 3), path.join("C:", "tmp", "file - Copy (3).txt"));
     });
   });
 
@@ -39,21 +41,21 @@ describe("native-clip", () => {
 
     it("returns the path unchanged when nothing exists", async () => {
       const dst = path.join(dir, "a.txt");
-      expect(await mainModule.findName(dst)).toBe(dst);
+      assert.equal(await mainModule.findName(dst), dst);
     });
 
     it("skips over existing copies", async () => {
       const dst = path.join(dir, "a.txt");
       fs.writeFileSync(dst, "x");
       fs.writeFileSync(path.join(dir, "a - Copy.txt"), "x");
-      expect(await mainModule.findName(dst)).toBe(path.join(dir, "a - Copy (2).txt"));
+      assert.equal(await mainModule.findName(dst), path.join(dir, "a - Copy (2).txt"));
     });
   });
 
   describe("treePaste", () => {
     let dir, srcDir, dstDir, fakePaths, fakeEffect, cleared;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-clip-"));
       srcDir = path.join(dir, "src");
       dstDir = path.join(dir, "dst");
@@ -65,15 +67,15 @@ describe("native-clip", () => {
       fakeEffect = 1; // DROP_EFFECT_COPY
       cleared = false;
       mainModule.treeView = { selectedPaths: () => [dstDir] };
-      spyOn(mainModule, "getFilepaths").and.callFake(() => fakePaths);
-      spyOn(mainModule, "getDropEffect").and.callFake(() => fakeEffect);
-      spyOn(mainModule, "clearClipboard").and.callFake(() => {
+      t.mock.method(mainModule, "getFilepaths", () => fakePaths);
+      t.mock.method(mainModule, "getDropEffect", () => fakeEffect);
+      t.mock.method(mainModule, "clearClipboard", () => {
         cleared = true;
       });
       // Answered per test; the default skips so an unexpected conflict can
       // never hang the suite on a real notification.
-      spyOn(mainModule, "promptConflict").and.resolveTo({ choice: "skip", all: false });
-      spyOn(lumine.notifications, "addSuccess").and.callThrough();
+      t.mock.method(mainModule, "promptConflict", async () => ({ choice: "skip", all: false }));
+      t.mock.method(lumine.notifications, "addSuccess");
     });
 
     afterEach(() => {
@@ -83,46 +85,52 @@ describe("native-clip", () => {
 
     it("copies clipboard files into the selected directory", async () => {
       await mainModule.treePaste();
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("content");
-      expect(fs.existsSync(path.join(srcDir, "file.txt"))).toBe(true);
-      expect(mainModule.promptConflict).not.toHaveBeenCalled();
-      expect(cleared).toBe(false);
-      expect(lumine.notifications.addSuccess).toHaveBeenCalled();
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "content");
+      assert.equal(fs.existsSync(path.join(srcDir, "file.txt")), true);
+      assert.equal(mainModule.promptConflict.mock.callCount(), 0);
+      assert.equal(cleared, false);
+      assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
     });
 
     it("replaces on collision when the prompt says so", async () => {
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");
-      mainModule.promptConflict.and.resolveTo({ choice: "replace", all: false });
+      mainModule.promptConflict.mock.mockImplementation(async () => ({
+        choice: "replace",
+        all: false,
+      }));
       await mainModule.treePaste();
-      expect(mainModule.promptConflict).toHaveBeenCalledTimes(1);
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("content");
+      assert.equal(mainModule.promptConflict.mock.callCount(), 1);
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "content");
     });
 
     it("keeps both on collision when the prompt says so", async () => {
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");
-      mainModule.promptConflict.and.resolveTo({ choice: "keep-both", all: false });
+      mainModule.promptConflict.mock.mockImplementation(async () => ({
+        choice: "keep-both",
+        all: false,
+      }));
       await mainModule.treePaste();
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("old");
-      expect(fs.readFileSync(path.join(dstDir, "file - Copy.txt"), "utf8")).toBe("content");
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "old");
+      assert.equal(fs.readFileSync(path.join(dstDir, "file - Copy.txt"), "utf8"), "content");
     });
 
     it("skips on collision when the prompt is dismissed", async () => {
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");
       await mainModule.treePaste();
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("old");
-      expect(fs.existsSync(path.join(dstDir, "file - Copy.txt"))).toBe(false);
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "old");
+      assert.equal(fs.existsSync(path.join(dstDir, "file - Copy.txt")), false);
     });
 
     for (const identities of [
       [9570149209407355n, 9570149209407357n],
       [0n, 0n],
     ]) {
-      it(`asks about distinct files when ${identities[0] === 0n ? "file IDs are unavailable" : "file IDs round to the same number"}`, async () => {
+      it(`asks about distinct files when ${identities[0] === 0n ? "file IDs are unavailable" : "file IDs round to the same number"}`, async (t) => {
         const source = path.join(srcDir, "file.txt");
         const destination = path.join(dstDir, "file.txt");
         fs.writeFileSync(destination, "old");
         const lstat = fs.promises.lstat.bind(fs.promises);
-        spyOn(fs.promises, "lstat").and.callFake(async (filePath, options) => {
+        t.mock.method(fs.promises, "lstat", async (filePath, options) => {
           const stat = await lstat(filePath, options);
           if (filePath === source || filePath === destination) {
             const identity = identities[filePath === source ? 0 : 1];
@@ -132,9 +140,12 @@ describe("native-clip", () => {
         });
 
         await mainModule.treePaste();
-        expect(mainModule.promptConflict).toHaveBeenCalledOnceWith(destination, false);
-        expect(fs.readFileSync(destination, "utf8")).toBe("old");
-        expect(fs.readdirSync(dstDir)).toEqual(["file.txt"]);
+        assert.deepEqual(
+          mainModule.promptConflict.mock.calls.map((call) => call.arguments),
+          [[destination, false]],
+        );
+        assert.equal(fs.readFileSync(destination, "utf8"), "old");
+        assert.deepEqual(fs.readdirSync(dstDir), ["file.txt"]);
       });
     }
 
@@ -143,19 +154,22 @@ describe("native-clip", () => {
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");
       fs.writeFileSync(path.join(dstDir, "other.txt"), "old2");
       fakePaths = [path.join(srcDir, "file.txt"), path.join(srcDir, "other.txt")];
-      mainModule.promptConflict.and.resolveTo({ choice: "replace", all: true });
+      mainModule.promptConflict.mock.mockImplementation(async () => ({
+        choice: "replace",
+        all: true,
+      }));
       await mainModule.treePaste();
-      expect(mainModule.promptConflict).toHaveBeenCalledTimes(1);
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("content");
-      expect(fs.readFileSync(path.join(dstDir, "other.txt"), "utf8")).toBe("content2");
+      assert.equal(mainModule.promptConflict.mock.callCount(), 1);
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "content");
+      assert.equal(fs.readFileSync(path.join(dstDir, "other.txt"), "utf8"), "content2");
     });
 
     it("moves files and clears the clipboard for a cut", async () => {
       fakeEffect = 2; // DROP_EFFECT_MOVE
       await mainModule.treePaste();
-      expect(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8")).toBe("content");
-      expect(fs.existsSync(path.join(srcDir, "file.txt"))).toBe(false);
-      expect(cleared).toBe(true);
+      assert.equal(fs.readFileSync(path.join(dstDir, "file.txt"), "utf8"), "content");
+      assert.equal(fs.existsSync(path.join(srcDir, "file.txt")), false);
+      assert.equal(cleared, true);
     });
 
     it("retargets an open document after a cut without changing its unsaved state", async () => {
@@ -176,15 +190,15 @@ describe("native-clip", () => {
       try {
         fakeEffect = 2;
         await mainModule.treePaste();
-        expect(document.path).toBe(path.join(dstDir, "file.txt"));
-        expect(document.dirty).toBe(true);
-        expect(document.muted).toBe(false);
+        assert.equal(document.path, path.join(dstDir, "file.txt"));
+        assert.equal(document.dirty, true);
+        assert.equal(document.muted, false);
       } finally {
         registration.dispose();
       }
     });
 
-    it("keeps the source document when a cross-device copy cannot remove its source", async () => {
+    it("keeps the source document when a cross-device copy cannot remove its source", async (t) => {
       const source = path.join(srcDir, "file.txt");
       const target = path.join(dstDir, "file.txt");
       const document = { path: source, muted: false };
@@ -203,22 +217,22 @@ describe("native-clip", () => {
       });
       const rename = fs.promises.rename.bind(fs.promises);
       const remove = fs.promises.rm.bind(fs.promises);
-      spyOn(fs.promises, "rename").and.callFake((from, to) =>
+      t.mock.method(fs.promises, "rename", (from, to) =>
         from === source
           ? Promise.reject(Object.assign(new Error("different device"), { code: "EXDEV" }))
           : rename(from, to),
       );
-      spyOn(fs.promises, "rm").and.callFake((target, options) =>
+      t.mock.method(fs.promises, "rm", (target, options) =>
         target === source ? Promise.reject(new Error("source busy")) : remove(target, options),
       );
       try {
-        await expectAsync(mainModule.moveEntry(source, target, false)).toBeRejectedWithError(
-          "source busy",
-        );
-        expect(document.path).toBe(source);
-        expect(document.muted).toBe(false);
-        expect(fs.existsSync(source)).toBe(true);
-        expect(fs.existsSync(target)).toBe(true);
+        await assert.rejects(mainModule.moveEntry(source, target, false), {
+          message: "source busy",
+        });
+        assert.equal(document.path, source);
+        assert.equal(document.muted, false);
+        assert.equal(fs.existsSync(source), true);
+        assert.equal(fs.existsSync(target), true);
       } finally {
         registration.dispose();
       }
@@ -228,8 +242,8 @@ describe("native-clip", () => {
       fakeEffect = 2; // DROP_EFFECT_MOVE
       fs.writeFileSync(path.join(dstDir, "file.txt"), "old");
       await mainModule.treePaste();
-      expect(fs.existsSync(path.join(srcDir, "file.txt"))).toBe(true);
-      expect(cleared).toBe(false);
+      assert.equal(fs.existsSync(path.join(srcDir, "file.txt")), true);
+      assert.equal(cleared, false);
     });
 
     it("duplicates without a prompt when pasting into the source's own folder", async () => {
@@ -239,35 +253,41 @@ describe("native-clip", () => {
       fakePaths = [folder];
       mainModule.treeView = { selectedPaths: () => [folder] };
       await mainModule.treePaste();
-      expect(mainModule.promptConflict).not.toHaveBeenCalled();
-      expect(fs.existsSync(path.join(dir, "folder - Copy", "inner.txt"))).toBe(true);
+      assert.equal(mainModule.promptConflict.mock.callCount(), 0);
+      assert.equal(fs.existsSync(path.join(dir, "folder - Copy", "inner.txt")), true);
     });
 
     it("copies into an alias of its own parent without replacing its source", async () => {
       const alias = path.join(dir, "alias");
       fs.symlinkSync(srcDir, alias, process.platform === "win32" ? "junction" : "dir");
       mainModule.treeView = { selectedPaths: () => [alias] };
-      mainModule.promptConflict.and.resolveTo({ choice: "replace", all: false });
+      mainModule.promptConflict.mock.mockImplementation(async () => ({
+        choice: "replace",
+        all: false,
+      }));
 
       await mainModule.treePaste();
 
-      expect(mainModule.promptConflict).not.toHaveBeenCalled();
-      expect(fs.readFileSync(path.join(srcDir, "file.txt"), "utf8")).toBe("content");
-      expect(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8")).toBe("content");
+      assert.equal(mainModule.promptConflict.mock.callCount(), 0);
+      assert.equal(fs.readFileSync(path.join(srcDir, "file.txt"), "utf8"), "content");
+      assert.equal(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8"), "content");
     });
 
     it("cuts into an alias of its own parent using a fresh name", async () => {
       const alias = path.join(dir, "alias");
       fs.symlinkSync(srcDir, alias, process.platform === "win32" ? "junction" : "dir");
       mainModule.treeView = { selectedPaths: () => [alias] };
-      mainModule.promptConflict.and.resolveTo({ choice: "replace", all: false });
+      mainModule.promptConflict.mock.mockImplementation(async () => ({
+        choice: "replace",
+        all: false,
+      }));
       fakeEffect = 2;
 
       await mainModule.treePaste();
 
-      expect(mainModule.promptConflict).not.toHaveBeenCalled();
-      expect(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8")).toBe("content");
-      expect(cleared).toBe(true);
+      assert.equal(mainModule.promptConflict.mock.callCount(), 0);
+      assert.equal(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8"), "content");
+      assert.equal(cleared, true);
     });
 
     it("refuses a direct move onto the same entry through a directory alias", async () => {
@@ -275,24 +295,27 @@ describe("native-clip", () => {
       fs.symlinkSync(srcDir, alias, process.platform === "win32" ? "junction" : "dir");
       const source = path.join(srcDir, "file.txt");
 
-      await expectAsync(
-        mainModule.moveEntry(source, path.join(alias, "file.txt"), true),
-      ).toBeRejectedWithError("Cannot move an entry onto itself");
+      await assert.rejects(mainModule.moveEntry(source, path.join(alias, "file.txt"), true), {
+        message: "Cannot move an entry onto itself",
+      });
 
-      expect(fs.readFileSync(source, "utf8")).toBe("content");
+      assert.equal(fs.readFileSync(source, "utf8"), "content");
     });
 
     if (process.platform === "win32") {
       it("cuts into its own parent with different casing without deleting the source", async () => {
         mainModule.treeView = { selectedPaths: () => [srcDir.toUpperCase()] };
-        mainModule.promptConflict.and.resolveTo({ choice: "replace", all: false });
+        mainModule.promptConflict.mock.mockImplementation(async () => ({
+          choice: "replace",
+          all: false,
+        }));
         fakeEffect = 2;
 
         await mainModule.treePaste();
 
-        expect(mainModule.promptConflict).not.toHaveBeenCalled();
-        expect(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8")).toBe("content");
-        expect(cleared).toBe(true);
+        assert.equal(mainModule.promptConflict.mock.callCount(), 0);
+        assert.equal(fs.readFileSync(path.join(srcDir, "file - Copy.txt"), "utf8"), "content");
+        assert.equal(cleared, true);
       });
     }
 
@@ -302,17 +325,20 @@ describe("native-clip", () => {
       fs.writeFileSync(path.join(tree, "nested", "deep.txt"), "deep");
       fakePaths = [tree];
       await mainModule.treePaste();
-      expect(fs.readFileSync(path.join(dstDir, "tree", "nested", "deep.txt"), "utf8")).toBe("deep");
+      assert.equal(
+        fs.readFileSync(path.join(dstDir, "tree", "nested", "deep.txt"), "utf8"),
+        "deep",
+      );
     });
   });
 
   describe("provided service", () => {
     it("exposes the constants, the primitives and the high-level operations", () => {
       const service = mainModule.provideNativeClip();
-      expect(service.DROP_EFFECT_NONE).toBe(0);
-      expect(service.DROP_EFFECT_COPY).toBe(1);
-      expect(service.DROP_EFFECT_MOVE).toBe(2);
-      expect(service.DROP_EFFECT_LINK).toBe(4);
+      assert.equal(service.DROP_EFFECT_NONE, 0);
+      assert.equal(service.DROP_EFFECT_COPY, 1);
+      assert.equal(service.DROP_EFFECT_MOVE, 2);
+      assert.equal(service.DROP_EFFECT_LINK, 4);
       for (const member of [
         "readFilePaths",
         "readDropEffect",
@@ -322,33 +348,41 @@ describe("native-clip", () => {
         "copyPaths",
         "pasteInto",
       ]) {
-        expect(typeof service[member]).toBe("function");
+        assert.equal(typeof service[member], "function");
       }
     });
   });
 
   describe("cutPaths and copyPaths", () => {
-    beforeEach(() => {
-      spyOn(mainModule, "setFilepaths").and.resolveTo();
-      spyOn(lumine.notifications, "addSuccess").and.callThrough();
+    beforeEach((t) => {
+      t.mock.method(mainModule, "setFilepaths", async () => {});
+      t.mock.method(lumine.notifications, "addSuccess");
     });
 
     it("writes a move and confirms", async () => {
       await mainModule.cutPaths(["/a/b.txt"]);
-      expect(mainModule.setFilepaths).toHaveBeenCalledWith(["/a/b.txt"], 2);
-      expect(lumine.notifications.addSuccess).toHaveBeenCalled();
+      assert.ok(
+        mainModule.setFilepaths.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [["/a/b.txt"], 2]),
+        ),
+      );
+      assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
     });
 
     it("writes a copy and confirms", async () => {
       await mainModule.copyPaths(["/a/b.txt", "/a/c.txt"]);
-      expect(mainModule.setFilepaths).toHaveBeenCalledWith(["/a/b.txt", "/a/c.txt"], 1);
-      expect(lumine.notifications.addSuccess).toHaveBeenCalled();
+      assert.ok(
+        mainModule.setFilepaths.mock.calls.some((call) =>
+          require("node:util").isDeepStrictEqual(call.arguments, [["/a/b.txt", "/a/c.txt"], 1]),
+        ),
+      );
+      assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
     });
 
     it("does nothing for an empty selection", async () => {
       await mainModule.cutPaths([]);
       await mainModule.copyPaths();
-      expect(mainModule.setFilepaths).not.toHaveBeenCalled();
+      assert.equal(mainModule.setFilepaths.mock.callCount(), 0);
     });
   });
 
@@ -357,33 +391,32 @@ describe("native-clip", () => {
   // clipboard, whose selection reads do not answer in a hidden CI window —
   // the library's own CI covers the Linux formats through a real xclip
   // round-trip instead.
-  const roundTripSuite =
-    process.platform !== "linux" && process.env.LUMINE_TEST_SYSTEM_CLIPBOARD === "true"
-      ? describe
-      : () => {};
+  describe(
+    "clipboard round-trip",
+    { skip: process.platform === "linux" || process.env.LUMINE_TEST_SYSTEM_CLIPBOARD !== "true" },
+    () => {
+      let dir;
 
-  roundTripSuite("clipboard round-trip", () => {
-    let dir;
+      beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-clip-native-"));
+      });
 
-    beforeEach(() => {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-clip-native-"));
-    });
+      afterEach(async () => {
+        await mainModule.clearClipboard();
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      });
 
-    afterEach(async () => {
-      await mainModule.clearClipboard();
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-    });
+      it("round-trips file paths and the drop effect", async () => {
+        const file = path.join(dir, "roundtrip.txt");
+        fs.writeFileSync(file, "x");
 
-    it("round-trips file paths and the drop effect", async () => {
-      const file = path.join(dir, "roundtrip.txt");
-      fs.writeFileSync(file, "x");
+        await mainModule.setFilepaths([file], 2);
+        assert.deepEqual(await mainModule.getFilepaths(), [file]);
+        assert.equal(await mainModule.getDropEffect(), 2);
 
-      await mainModule.setFilepaths([file], 2);
-      expect(await mainModule.getFilepaths()).toEqual([file]);
-      expect(await mainModule.getDropEffect()).toBe(2);
-
-      await mainModule.clearClipboard();
-      expect(await mainModule.getFilepaths()).toEqual([]);
-    });
-  });
+        await mainModule.clearClipboard();
+        assert.deepEqual(await mainModule.getFilepaths(), []);
+      });
+    },
+  );
 });
