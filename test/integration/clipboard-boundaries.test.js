@@ -61,10 +61,7 @@ describe("Native Clip clipboard and provider boundaries", () => {
       } else {
         assert.equal(await fs.readFile(second, "utf8"), "Second bytes");
         assert.equal(clipboard.clear.mock.callCount(), 0);
-        assert.deepEqual(
-          clipboard.writeFilePaths.mock.calls.map((call) => call.arguments),
-          [[[second], 2]],
-        );
+        assert.deepEqual(globalThis.callArgs(clipboard.writeFilePaths), [[[second], 2]]);
       }
     });
   }
@@ -103,11 +100,7 @@ describe("Native Clip clipboard and provider boundaries", () => {
           assert.equal(removed.api.selectedPaths.mock.callCount(), 0);
         } else {
           assert.ok(remaining.api.create.mock.callCount() > 0);
-          assert.ok(
-            remaining.provider.add.mock.calls.some((call) =>
-              require("node:util").isDeepStrictEqual(call.arguments, ["owned operation"]),
-            ),
-          );
+          globalThis.assertCalledWith(remaining.provider.add, "owned operation");
           if (withdrawing === "older") assert.equal(newer.provider.dispose.mock.callCount(), 0);
           else assert.equal(newer.provider.dispose.mock.callCount(), 1);
         }

@@ -140,10 +140,7 @@ describe("native-clip", () => {
         });
 
         await mainModule.treePaste();
-        assert.deepEqual(
-          mainModule.promptConflict.mock.calls.map((call) => call.arguments),
-          [[destination, false]],
-        );
+        assert.deepEqual(globalThis.callArgs(mainModule.promptConflict), [[destination, false]]);
         assert.equal(fs.readFileSync(destination, "utf8"), "old");
         assert.deepEqual(fs.readdirSync(dstDir), ["file.txt"]);
       });
@@ -361,21 +358,13 @@ describe("native-clip", () => {
 
     it("writes a move and confirms", async () => {
       await mainModule.cutPaths(["/a/b.txt"]);
-      assert.ok(
-        mainModule.setFilepaths.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [["/a/b.txt"], 2]),
-        ),
-      );
+      globalThis.assertCalledWith(mainModule.setFilepaths, ["/a/b.txt"], 2);
       assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
     });
 
     it("writes a copy and confirms", async () => {
       await mainModule.copyPaths(["/a/b.txt", "/a/c.txt"]);
-      assert.ok(
-        mainModule.setFilepaths.mock.calls.some((call) =>
-          require("node:util").isDeepStrictEqual(call.arguments, [["/a/b.txt", "/a/c.txt"], 1]),
-        ),
-      );
+      globalThis.assertCalledWith(mainModule.setFilepaths, ["/a/b.txt", "/a/c.txt"], 1);
       assert.ok(lumine.notifications.addSuccess.mock.callCount() > 0);
     });
 

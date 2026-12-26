@@ -24,12 +24,9 @@ describe("Native Clip application menu", () => {
     });
     t.mock.method(main, "copyPaths", async () => {});
     await lumine.commands.dispatch(button, "native-clip:copy");
-    assert.deepEqual(
-      main.copyPaths.mock.calls.map((call) => call.arguments),
-      [[[__filename]]],
-    );
+    assert.deepEqual(globalThis.callArgs(main.copyPaths), [[[__filename]]]);
   });
-  it("declines an empty tree selection silently and leaves the clipboard untouched", async (t) => {
+  it("declines an empty tree selection silently and leaves the clipboard untouched", (t) => {
     lease = main.consumeTreeViewSelection({
       selectedPaths: () => [],
       getSelectionSnapshot: () => ({ count: 0, paths: [] }),
@@ -40,7 +37,7 @@ describe("Native Clip application menu", () => {
     assert.equal(lumine.notifications.addWarning.mock.callCount(), 0);
     assert.equal(main.copyPaths.mock.callCount(), 0);
   });
-  it("declines a file clipboard command without Tree View silently", async (t) => {
+  it("declines a file clipboard command without Tree View silently", (t) => {
     t.mock.method(lumine.notifications, "addWarning", () => {});
     assert.equal(lumine.commands.dispatch(button, "native-clip:paste"), null);
     assert.equal(lumine.notifications.addWarning.mock.callCount(), 0);
