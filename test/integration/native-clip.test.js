@@ -53,7 +53,7 @@ describe("native-clip", () => {
   });
 
   describe("treePaste", () => {
-    let dir, srcDir, dstDir, fakePaths, fakeEffect, cleared;
+    let dir, srcDir, dstDir, fakePaths, fakeEffect, cleared, selectedPath, registration;
 
     beforeEach((t) => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-clip-"));
@@ -66,9 +66,11 @@ describe("native-clip", () => {
       fakePaths = [path.join(srcDir, "file.txt")];
       fakeEffect = 1; // DROP_EFFECT_COPY
       cleared = false;
-      mainModule.treeView = { selectedPaths: () => [dstDir] };
+      selectedPath = dstDir;
+      registration = mainModule.consumeTreeViewSelection({ selectedPaths: () => [selectedPath] });
       t.mock.method(mainModule, "getFilepaths", () => fakePaths);
       t.mock.method(mainModule, "getDropEffect", () => fakeEffect);
+      t.mock.method(mainModule, "setFilepaths", () => assert.fail("Unexpected clipboard write"));
       t.mock.method(mainModule, "clearClipboard", () => {
         cleared = true;
       });
@@ -79,7 +81,7 @@ describe("native-clip", () => {
     });
 
     afterEach(() => {
-      mainModule.treeView = null;
+      registration.dispose();
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
 
@@ -248,7 +250,7 @@ describe("native-clip", () => {
       fs.mkdirSync(folder);
       fs.writeFileSync(path.join(folder, "inner.txt"), "x");
       fakePaths = [folder];
-      mainModule.treeView = { selectedPaths: () => [folder] };
+      selectedPath = folder;
       await mainModule.treePaste();
       assert.equal(mainModule.promptConflict.mock.callCount(), 0);
       assert.equal(fs.existsSync(path.join(dir, "folder - Copy", "inner.txt")), true);
@@ -257,7 +259,7 @@ describe("native-clip", () => {
     it("copies into an alias of its own parent without replacing its source", async () => {
       const alias = path.join(dir, "alias");
       fs.symlinkSync(srcDir, alias, process.platform === "win32" ? "junction" : "dir");
-      mainModule.treeView = { selectedPaths: () => [alias] };
+      selectedPath = alias;
       mainModule.promptConflict.mock.mockImplementation(async () => ({
         choice: "replace",
         all: false,
@@ -273,7 +275,7 @@ describe("native-clip", () => {
     it("cuts into an alias of its own parent using a fresh name", async () => {
       const alias = path.join(dir, "alias");
       fs.symlinkSync(srcDir, alias, process.platform === "win32" ? "junction" : "dir");
-      mainModule.treeView = { selectedPaths: () => [alias] };
+      selectedPath = alias;
       mainModule.promptConflict.mock.mockImplementation(async () => ({
         choice: "replace",
         all: false,
@@ -301,7 +303,7 @@ describe("native-clip", () => {
 
     if (process.platform === "win32") {
       it("cuts into its own parent with different casing without deleting the source", async () => {
-        mainModule.treeView = { selectedPaths: () => [srcDir.toUpperCase()] };
+        selectedPath = srcDir.toUpperCase();
         mainModule.promptConflict.mock.mockImplementation(async () => ({
           choice: "replace",
           all: false,

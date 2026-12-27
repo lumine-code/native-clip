@@ -65,6 +65,61 @@ describe("Native Clip clipboard and provider boundaries", () => {
       }
     });
   }
+  it("keeps the current copy source after a failed tree provider update", async (t) => {
+    const source = path.join(directory, "selected");
+    leases.push(main.consumeTreeViewSelection({ selectedPaths: () => [source] }));
+    const failure = new Error("Cannot refresh clipboard commands");
+    const refresh = t.mock.method(lumine.commands, "invalidateAvailability", () => {
+      throw failure;
+    });
+    try {
+      assert.throws(
+        () => main.consumeTreeViewSelection({ selectedPaths: () => [directory] }),
+        (error) => error === failure,
+      );
+    } finally {
+      refresh.mock.restore();
+    }
+    await main.treeCopy();
+    assert.deepEqual(globalThis.callArgs(clipboard.writeFilePaths), [[[source], 1]]);
+  });
+
+  it("disposes a busy handle returned after its service withdrew during creation", async (t) => {
+    const handle = { add: t.mock.fn(), remove: t.mock.fn(), dispose: t.mock.fn() };
+    const registration = main.consumeBusySignal({
+      create() {
+        registration.dispose();
+        return handle;
+      },
+    });
+    leases.push(registration);
+    const operation = t.mock.fn(async () => "done");
+    assert.equal(await main.withBusy("copy", operation), "done");
+    assert.equal(operation.mock.callCount(), 1);
+    assert.equal(handle.dispose.mock.callCount(), 1);
+    assert.equal(handle.add.mock.callCount(), 0);
+    assert.equal(handle.remove.mock.callCount(), 0);
+  });
+
+  it("isolates old tree and progress registrations from the next activation", async (t) => {
+    const oldTree = main.consumeTreeViewSelection({});
+    const oldSignal = main.consumeBusySignal({});
+    await lumine.packages.deactivatePackage("native-clip");
+    main = (await lumine.packages.activatePackage("native-clip")).mainModule;
+    const tree = { selectedPaths: () => [directory] };
+    const handle = { add: t.mock.fn(), remove: t.mock.fn(), dispose: t.mock.fn() };
+    leases.push(
+      main.consumeTreeViewSelection(tree),
+      main.consumeBusySignal({ create: () => handle }),
+    );
+    oldTree.dispose();
+    oldSignal.dispose();
+    assert.equal(main.treeView, tree);
+    await main.withBusy("current", async () => {});
+    assert.deepEqual(globalThis.callArgs(handle.add), [["current"]]);
+    assert.equal(handle.dispose.mock.callCount(), 0);
+  });
+
   for (const contract of ["tree-view.selection", "busy-signal"]) {
     function offer(label) {
       const provider = {
